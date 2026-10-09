@@ -1,0 +1,141 @@
+.\" Copyright (c) 2026 Todd T. Fries <todd@fries.net>
+.\"
+.\" Permission to use, copy, modify, and distribute this software for any
+.\" purpose with or without fee is hereby granted, provided that the above
+.\" copyright notice and this permission notice appear in all copies.
+.\"
+.\" THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+.\" WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+.\" MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+.\" ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+.\" WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+.\" ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+.\" OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+.\"
+.Dd $Mdocdate: October 9 2026 $
+.Dt SS 1
+.Os
+.Sh NAME
+.Nm ss
+.Nd capture, crop, and save an X11 screenshot
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+grabs a rectangular region of the screen, shows it in a window, and can
+write a JPEG under
+.Pa ~/upload .
+It takes no arguments.
+.Pp
+The grab is
+.Xr import 1
+.Pq ImageMagick ,
+run in the foreground so the pointer grab works.
+If
+.Xr import 1
+fails,
+.Nm
+warns and uses
+.Xr xwd 1 .
+The dump is converted with
+.Xr convert 1 ,
+or, when that will not read XWD, with
+.Ic xwdtopnm
+and
+.Ic pnmtojpeg .
+.Pp
+The window is sized to the image and is kept a small margin inside the
+screen.
+A later crop resizes the window to the cropped image.
+.Ss Mouse
+Hold button 1 on empty image to draw a rectangle.
+Drag inside the rectangle to move it.
+Drag a handle to resize it.
+Handles sit on the four corners and on the midpoint of each side.
+The outline is red and the handles are yellow.
+.Ss Keyboard
+The same letter in either case is the same command.
+.Bl -tag -width "q, Q, Esc"
+.It Ic c
+Crop to the rectangle.
+The window shrinks to the cropped image and the rectangle is cleared.
+Nothing happens when the box is missing or smaller than two pixels on
+a side.
+.It Ic b
+Fill the rectangle with black and leave the box in place so another
+region can be marked.
+The image is then treated as unsaved.
+.It Ic s
+Write the current image to the next free
+.Pa ~/upload/ssN.jpg
+and report the path with a background
+.Xr xmessage 1 .
+The window stays up.
+.It Ic n
+Grab a new region.
+When the current image has not been saved since the last grab or
+blackout,
+.Nm
+asks, in a foreground
+.Xr xmessage 1 ,
+whether to discard it, save it and grab, or abort.
+A crop of an image that was already saved does not by itself mark the
+image unsaved.
+The window is withdrawn before the new grab so it is not part of the
+picture.
+.It Ic q , Q , Esc
+Quit.
+Temporary files under
+.Pa /tmp
+are removed.
+Copies already written under
+.Pa ~/upload
+are kept.
+Closing the window quits the same way.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width DISPLAY
+.It Ev HOME
+Directory that contains
+.Pa upload/ .
+.Nm
+exits if
+.Ev HOME
+is unset.
+.It Ev DISPLAY
+X11 server to grab and to open the window on.
+.El
+.Sh FILES
+.Bl -tag -width "/tmp/sscapXXXX.jpg"
+.It Pa ~/upload/ssN.jpg
+Saved screenshots.
+.Ar N
+starts at 1 and skips names that already exist.
+The directory is created if needed.
+.It Pa /tmp/sscapXXXX.jpg
+The original grab.
+Removed on quit.
+.It Pa /tmp/sscropXXXX.jpg , /tmp/ssblackXXXX.jpg
+Working images from crop and blackout.
+Removed on quit.
+.It Pa /tmp/ss-PID.xwd
+Intermediate dump used only when
+.Xr import 1
+fails.
+Removed after it has been converted.
+.El
+.Sh EXIT STATUS
+.Ex -std ss
+.Pp
+.Nm
+exits with a diagnostic if both capture paths fail, or if an XWD dump
+cannot be turned into a JPEG.
+A failed crop, blackout, or save leaves the current image in place and
+does not exit.
+.Sh SEE ALSO
+.Xr convert 1 ,
+.Xr import 1 ,
+.Xr xmessage 1 ,
+.Xr xwd 1
+.Sh AUTHORS
+.An Todd T. Fries Aq Mt todd@fries.net

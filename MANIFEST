@@ -1,0 +1,8 @@
+.gitignore
+Build.PL
+LICENSE
+MANIFEST
+README.md
+bin/ss
+man/ss.1
+t/00-syntax.t

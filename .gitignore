@@ -1,0 +1,7 @@
+/Build
+/_build/
+/blib/
+/MYMETA.yml
+/MYMETA.json
+/ss-*
+*.bak
