@@ -62,6 +62,7 @@ capture_interactive($cap);
 
 my @history = ($cap);
 my $current = $cap;
+my $saved   = 0;   # 1 once the current image reached $dir
 
 my $mw = MainWindow->new(-title => 'ss');
 $mw->withdraw;
@@ -215,7 +216,7 @@ sub reload_image {
     @rect = ();
     draw_rect();
     fit_window();
-    $mw->title("ss  ${iw}x${ih}   c=crop  s=save  q/Esc=quit");
+    $mw->title("ss  ${iw}x${ih}   c=crop  b=black  s=save  n=new  q/Esc=quit");
 }
 
 sub do_crop {
@@ -261,8 +262,54 @@ sub do_save {
     my $dest = next_path();
     system('convert', $current, '-quality', '100', $dest) == 0
         or do { warn "convert failed\n"; return };
+    $saved = 1;
     notify("Wrote $dest");
     Tk->break;
+}
+
+sub do_black {
+    return unless @rect == 4;
+    my ($x1, $y1, $x2, $y2) = clamp_rect(@rect);
+    return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
+    my ($fh, $out) = tempfile('ssblackXXXX', SUFFIX => '.jpg', DIR => '/tmp', UNLINK => 0);
+    close $fh;
+    my $draw = sprintf('rectangle %d,%d %d,%d',
+        floor($x1), floor($y1), floor($x2) - 1, floor($y2) - 1);
+    system('convert', $current, '-fill', 'black', '-draw', $draw, '-quality', '100', $out) == 0
+        or do { unlink $out; return };
+    push @history, $out;
+    $current = $out;
+    my $keep = [@rect];   # keep the box so 'b' can stamp another region
+    $saved = 0;
+    reload_image($current);
+    @rect = @$keep;
+    draw_rect();
+}
+
+sub do_new {
+    if (!$saved) {
+        my $rc = system('xmessage', '-center', '-title', 'ss',
+            '-buttons', 'discard and new:2,save and new:3,abort:4',
+            'Current image not saved yet.  What now?') >> 8;
+        return if $rc != 2 && $rc != 3;   # abort (or window closed)
+        if ($rc == 3) {
+            do_save();
+            return unless $saved;         # save failed, keep what we have
+        }
+    }
+    for my $p (@history) { unlink $p unless $p eq $cap; }
+    # Get the ss window off the screen so the new grab does not include it.
+    $mw->withdraw;
+    $mw->update;
+    select(undef, undef, undef, 0.2);
+    capture_interactive($cap);
+    @history = ($cap);
+    $current = $cap;
+    $saved = 0;
+    reload_image($current);
+    $mw->deiconify;
+    $mw->raise;
+    $canvas->focusForce;
 }
 
 sub do_quit {
@@ -275,13 +322,17 @@ $mw->bind('<Key-c>' => \&do_crop);
 $mw->bind('<Key-C>' => \&do_crop);
 $mw->bind('<Key-s>' => \&do_save);
 $mw->bind('<Key-S>' => \&do_save);
+$mw->bind('<Key-b>' => \&do_black);
+$mw->bind('<Key-B>' => \&do_black);
+$mw->bind('<Key-n>' => \&do_new);
+$mw->bind('<Key-N>' => \&do_new);
 $mw->bind('<Key-q>' => \&do_quit);
 $mw->bind('<Key-Q>' => \&do_quit);
 $mw->bind('<Escape>' => \&do_quit);
 
 $mw->protocol('WM_DELETE_WINDOW' => \&do_quit);
 fit_window();
-$mw->title("ss  ${iw}x${ih}   c=crop  s=save  q/Esc=quit");
+$mw->title("ss  ${iw}x${ih}   c=crop  b=black  s=save  n=new  q/Esc=quit");
 $canvas->focusForce;
 $mw->deiconify;
 $mw->raise;
