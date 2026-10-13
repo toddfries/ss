@@ -58,7 +58,251 @@ sub capture_interactive {
         unless $rc == 0 && -s $dest;
 }
 
-capture_interactive($cap);
+# coders Graphics::Magick can be asked to read. Detection is the header
+# and file(1), never the filename.
+my @LOADERS = (
+    { coder => 'JPEG', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^\xFF\xD8\xFF/s;
+    }},
+    { coder => 'PNG', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^\x89PNG\r\n\x1a\n/s;
+    }},
+    { coder => 'GIF', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^GIF8[79]a/s;
+    }},
+    { coder => 'WEBP', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^RIFF....WEBP/s;
+    }},
+    { coder => 'TIFF', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^(?:II\x2a\x00|MM\x00\x2a)/s;
+    }},
+    { coder => 'JP2', detect => sub {
+        my ($h, $b) = @_;
+        return 1 if $h =~ /^\x00\x00\x00\x0cjP  \r\n\x87\n/s;
+        return 1 if $h =~ /^.{4}ftyp(?:jp2 |jpx |jpm )/s;
+        return $b =~ /^JPEG 2000 image data/;
+    }},
+    { coder => 'AVIF', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^.{4}ftyp(?:avif|avis)/s;
+    }},
+    { coder => 'HEIC', detect => sub {
+        my ($h) = @_;
+        return $h =~ /^.{4}ftyp(?:heic|heix|hevc|hevx|heim|heis|mif1|msf1)/s;
+    }},
+    { coder => 'BMP', detect => sub {
+        my ($h, $b, $m) = @_;
+        return 0 unless $h =~ /^BM/s;
+        return $m =~ m{^image/}i || $b =~ /bitmap/i;
+    }},
+    { coder => 'ICO', detect => sub {
+        my ($h, $b, $m) = @_;
+        return 0 unless $h =~ /^\x00\x00\x01\x00/s;
+        return $m =~ m{image/x-ico}i || $b =~ /icon resource/i;
+    }},
+    { coder => 'PNM', detect => sub {
+        my ($h, $b, $m) = @_;
+        return 0 unless $h =~ /^P([1-6])[\011\012\015 ]/s;
+        return 1 if $1 =~ /^[4-6]\z/;
+        return $m =~ m{^image/}i || $b =~ /Netpbm|P[BGP]M image/i;
+    }},
+    { coder => 'XPM', detect => sub {
+        my ($h) = @_;
+        return $h =~ m{^/\*\s*XPM\s*\*/}s;
+    }},
+    { coder => 'XBM', detect => sub {
+        my ($h) = @_;
+        return $h =~ /#define\s+\w+_width\s+\d+/
+            && $h =~ /#define\s+\w+_height\s+\d+/
+            && $h =~ /\w+_bits\[\]/;
+    }},
+    { coder => 'SVG', detect => sub {
+        my ($h) = @_;
+        my $t = $h;
+        $t =~ s/^\s+//;
+        return $t =~ /^(?:<\?xml\b[^>]*>\s*)?<svg\b/i;
+    }},
+    { coder => 'PCX', detect => sub {
+        my ($h, $b) = @_;
+        return length($h) && ord(substr($h, 0, 1)) == 0x0A && $b =~ /^PCX /;
+    }},
+    { coder => 'TGA', detect => sub {
+        my ($h, $b) = @_;
+        return $b =~ /^Targa image data/;
+    }},
+);
+
+sub file_line {
+    my ($path, $mime) = @_;
+    my @cmd = ('file', '-L', '-b');
+    push @cmd, '-i' if $mime;
+    push @cmd, $path;
+    open my $fh, '-|', @cmd or die "ss: file: $!\n";
+    my $line = <$fh>;
+    close $fh;
+    $line = '' unless defined $line;
+    chomp $line;
+    return $line;
+}
+
+sub read_head {
+    my ($path) = @_;
+    open my $fh, '<:raw', $path or die "ss: $path: $!\n";
+    my $n = read $fh, my $buf, 512;
+    die "ss: $path: $!\n" unless defined $n;
+    close $fh;
+    return $buf // '';
+}
+
+sub hex_head {
+    my ($buf) = @_;
+    my $n = length $buf;
+    $n = 16 if $n > 16;
+    return '' if $n == 0;
+    return join ' ', map { sprintf '%02x', ord substr($buf, $_, 1) } 0 .. $n - 1;
+}
+
+sub coder_for {
+    my ($head, $brief, $mime) = @_;
+    for my $row (@LOADERS) {
+        return $row->{coder} if $row->{detect}->($head, $brief, $mime);
+    }
+    return '';
+}
+
+sub image_but_unknown {
+    my ($brief, $mime) = @_;
+    return 1 if $mime =~ m{^image/}i;
+    return 1 if $brief =~ /image data|bitmap data|icon resource|pixmap image|Targa image data|\bPCX\b/i;
+    return 0;
+}
+
+sub bail {
+    my ($msg) = @_;
+    $msg .= "\n" unless $msg =~ /\n\z/;
+    # In-process tests catch die. A real run must not inherit file(1)'s $?.
+    die $msg if $ENV{SS_LIBRARY};
+    print STDERR $msg;
+    exit 1;
+}
+
+sub report_unsupported {
+    my ($path, $head, $brief, $mime, $err) = @_;
+    my $msg = "ss: unsupported image: $path\n"
+        . "file: $brief\n"
+        . "mime: $mime\n"
+        . 'head: ' . hex_head($head) . "\n";
+    if (defined $err && $err ne '') {
+        $err =~ s/\s+\z//;
+        $msg .= "error: $err\n";
+    }
+    bail($msg);
+}
+
+sub raster_jpeg {
+    my ($path, $coder, $dest) = @_;
+    eval { require Graphics::Magick; 1 }
+        or return 'Graphics::Magick is not installed';
+
+    my $spec = $path;
+    my $copy;
+    if ($path =~ /:/) {
+        my ($fh, $name) = tempfile('sssrcXXXX', DIR => '/tmp', UNLINK => 0);
+        binmode $fh;
+        $copy = $name;
+        my $copied = '';
+        if (!open my $in, '<:raw', $path) {
+            $copied = "$!";
+        } else {
+            my $buf;
+            while (1) {
+                my $n = read $in, $buf, 1024 * 1024;
+                if (!defined $n) { $copied = "$!"; last; }
+                last if $n == 0;
+                if (!print $fh $buf) { $copied = "$!"; last; }
+            }
+            close $in;
+        }
+        close $fh;
+        if ($copied ne '') {
+            unlink $copy;
+            return $copied;
+        }
+        $spec = $name;
+    }
+
+    my $err = do {
+        # Decoder chatter (JPEG 2000 tag warnings) is not the report.
+        open my $saved, '>&', \*STDERR;
+        close STDERR;
+        open STDERR, '>', \my $sink;
+        my $img = Graphics::Magick->new;
+        my $e = $img->Read("$coder:$spec");
+        if (!$e) {
+            my $frame = $img->[0];
+            if (!$frame) {
+                $e = 'no image frames';
+            } else {
+                $frame->Set(background => 'white');
+                my $flat = $frame->Flatten();
+                if (!ref $flat) {
+                    $e = 'could not flatten image';
+                } else {
+                    $flat->Set(magick => 'JPEG', quality => 100);
+                    unlink $dest;
+                    $e = $flat->Write($dest);
+                    $e = 'empty jpeg' if !$e && !-s $dest;
+                }
+            }
+        }
+        open STDERR, '>&', $saved;
+        $e;
+    };
+    unlink $copy if defined $copy;
+    return $err if $err;
+    return '';
+}
+
+sub load_image {
+    my ($path, $dest) = @_;
+    bail("ss: $path: not a file\n") unless -f $path;
+    bail("ss: $path: unreadable\n") unless -r $path;
+    my $head  = read_head($path);
+    my $brief = file_line($path, 0);
+    my $mime  = file_line($path, 1);
+    my $coder = coder_for($head, $brief, $mime);
+    if ($coder eq '') {
+        report_unsupported($path, $head, $brief, $mime)
+            if image_but_unknown($brief, $mime);
+        bail("ss: not an image: $path\nfile: $brief\nmime: $mime\n");
+    }
+    my $err = raster_jpeg($path, $coder, $dest);
+    report_unsupported($path, $head, $brief, $mime, $err) if $err;
+}
+
+# Tests set SS_LIBRARY and do() this file so they can call load_image
+# without opening a window. A label jump works both as a program and
+# inside do(); return-at-file-scope does not.
+if ($ENV{SS_LIBRARY}) {
+    unlink $cap;
+    goto SS_LIBRARY_DONE;
+}
+
+my $srcname = '';
+if (@ARGV > 1) {
+    bail("usage: ss [file]\n");
+} elsif (@ARGV == 1) {
+    load_image($ARGV[0], $cap);
+    $srcname = $ARGV[0];
+    $srcname =~ s{.*/}{};
+} else {
+    capture_interactive($cap);
+}
 
 my @history = ($cap);
 my $current = $cap;
@@ -68,6 +312,11 @@ my $mw = MainWindow->new(-title => 'ss');
 $mw->withdraw;
 my $photo = $mw->Photo(-file => $current);
 my ($iw, $ih) = ($photo->width, $photo->height);
+
+sub set_title {
+    my $name = $srcname eq '' ? '' : "  $srcname";
+    $mw->title("ss  ${iw}x${ih}$name   c=crop  b=black  s=save  n=new  q/Esc=quit");
+}
 
 my $canvas = $mw->Canvas(
     -background       => 'black',
@@ -216,7 +465,7 @@ sub reload_image {
     @rect = ();
     draw_rect();
     fit_window();
-    $mw->title("ss  ${iw}x${ih}   c=crop  b=black  s=save  n=new  q/Esc=quit");
+    set_title();
 }
 
 sub do_crop {
@@ -306,6 +555,7 @@ sub do_new {
     @history = ($cap);
     $current = $cap;
     $saved = 0;
+    $srcname = '';
     reload_image($current);
     $mw->deiconify;
     $mw->raise;
@@ -332,8 +582,10 @@ $mw->bind('<Escape>' => \&do_quit);
 
 $mw->protocol('WM_DELETE_WINDOW' => \&do_quit);
 fit_window();
-$mw->title("ss  ${iw}x${ih}   c=crop  b=black  s=save  n=new  q/Esc=quit");
+set_title();
 $canvas->focusForce;
 $mw->deiconify;
 $mw->raise;
 MainLoop;
+
+SS_LIBRARY_DONE:

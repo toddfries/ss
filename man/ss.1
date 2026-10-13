@@ -12,7 +12,7 @@
 .\" ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 .\" OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: October 9 2026 $
+.Dd $Mdocdate: October 13 2026 $
 .Dt SS 1
 .Os
 .Sh NAME
@@ -20,12 +20,40 @@
 .Nd capture, crop, and save an X11 screenshot
 .Sh SYNOPSIS
 .Nm
+.Nm Ar file
 .Sh DESCRIPTION
 .Nm
 grabs a rectangular region of the screen, shows it in a window, and can
 write a JPEG under
 .Pa ~/upload .
-It takes no arguments.
+With no arguments it grabs the screen.
+With one
+.Ar file
+it shows that image instead.
+The type is taken from signatures and from
+.Xr file 1 ,
+not from the name, so a PNG named
+.Pa picture.dat
+still opens.
+The same window, keys, and save path are used.
+A multi-frame file shows the first frame.
+Transparency is flattened onto white because the working copy is a JPEG.
+.Pp
+Formats that display here are JPEG, PNG, GIF, WebP, BMP, TIFF, JPEG 2000,
+Netpbm PBM/PGM/PPM, XPM, XBM, PCX, Targa, SVG, and Windows icons.
+HEIC and AVIF are recognized and handed to Graphics::Magick; if that
+build cannot decode them,
+.Nm
+does not open a window.
+.Pp
+If the contents are not an image,
+.Nm
+says so and exits.
+If they are an image this program does not know, or a known image that
+will not decode, it prints a short report: the
+.Xr file 1
+description, the MIME type, the first header bytes, and the decoder
+error when there is one.
 .Pp
 The grab is
 .Xr import 1
@@ -130,10 +158,15 @@ Removed after it has been converted.
 .Nm
 exits with a diagnostic if both capture paths fail, or if an XWD dump
 cannot be turned into a JPEG.
+A missing
+.Ar file ,
+a file that is not an image, and an image that will not decode also
+exit with a diagnostic and do not open a window.
 A failed crop, blackout, or save leaves the current image in place and
 does not exit.
 .Sh SEE ALSO
 .Xr convert 1 ,
+.Xr file 1 ,
 .Xr import 1 ,
 .Xr xmessage 1 ,
 .Xr xwd 1

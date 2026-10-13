@@ -27,15 +27,16 @@ SUBCLASS
 my $build = $class->new(
     module_name        => 'ss',
     dist_name          => 'ss',
-    dist_version       => '0.1',
+    dist_version       => '0.2',
     dist_abstract      => 'capture, crop, and save an X11 screenshot',
     dist_author        => 'Todd T. Fries <todd@fries.net>',
     license            => 'open_source',
     script_files       => ['bin/ss'],
     requires           => {
         'perl'     => '5.014',
-        'Tk'       => 0,
-        'Tk::JPEG' => 0,
+        'Tk'               => 0,
+        'Tk::JPEG'         => 0,
+        'Graphics::Magick' => 0,
     },
     configure_requires => {
         'Module::Build' => '0.42',

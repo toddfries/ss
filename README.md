@@ -1,16 +1,18 @@
 # ss
 ```
-Date: Fri, 09 Oct 2026 13:54:47 -0500
+Date: Tue, 13 Oct 2026 12:13:29 -0500
 Subject: ss - capture, crop, and save an X11 screenshot
 From: Todd T. Fries <todd@fries.net>
 To: anyone reading this
 ```
 
-ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits.
+ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. `ss file` shows an existing image instead. The type comes from the contents, not the filename. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits.
+
+If the file is not an image, ss says so. If it is an image this build cannot decode, ss prints a short report (file(1) text, MIME type, header bytes, decoder error) and exits.
 
 import does the grab. If ImageMagick refuses it, ss falls back to xwd and converts the dump with convert, or with xwdtopnm and pnmtojpeg. The manual in man/ss.1 is the full description.
 
-Runtime needs Perl with Tk and Tk::JPEG, an X11 display, xmessage, and ImageMagick (import and convert). The fallback path also needs xwd, xwdtopnm, and pnmtojpeg.
+Runtime needs Perl with Tk and Tk::JPEG, Graphics::Magick for opening files, an X11 display, xmessage, and ImageMagick (import and convert). The fallback path also needs xwd, xwdtopnm, and pnmtojpeg.
 
 Install with Module::Build:
 
