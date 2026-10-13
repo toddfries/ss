@@ -1,14 +1,14 @@
 # ss
 ```
-Date: Tue, 13 Oct 2026 12:13:29 -0500
+Date: Tue, 13 Oct 2026 13:18:27 -0500
 Subject: ss - capture, crop, and save an X11 screenshot
 From: Todd T. Fries <todd@fries.net>
 To: anyone reading this
 ```
 
-ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. `ss file` shows an existing image instead. The type comes from the contents, not the filename. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits.
+ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. `ss file ...` shows existing images instead. The type comes from the contents, not the filename. `h` and `l` move to the previous and next image and stop at the ends. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits.
 
-If the file is not an image, ss says so. If it is an image this build cannot decode, ss prints a short report (file(1) text, MIME type, header bytes, decoder error) and exits.
+If the first file is not an image, ss says so and exits. If it is an image this build cannot decode, ss prints a short report (file(1) text, MIME type, header bytes, decoder error) and exits. A later file prints the same report, and the window stays on the image it was already showing.
 
 import does the grab. If ImageMagick refuses it, ss falls back to xwd and converts the dump with convert, or with xwdtopnm and pnmtojpeg. The manual in man/ss.1 is the full description.
 

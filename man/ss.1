@@ -19,23 +19,38 @@
 .Nm ss
 .Nd capture, crop, and save an X11 screenshot
 .Sh SYNOPSIS
-.Nm
-.Nm Ar file
+.Nm Op Ar file ...
 .Sh DESCRIPTION
 .Nm
 grabs a rectangular region of the screen, shows it in a window, and can
 write a JPEG under
 .Pa ~/upload .
 With no arguments it grabs the screen.
-With one
+With one or more
 .Ar file
-it shows that image instead.
+arguments it shows those images instead.
 The type is taken from signatures and from
 .Xr file 1 ,
 not from the name, so a PNG named
 .Pa picture.dat
 still opens.
 The same window, keys, and save path are used.
+.Ic h
+and
+.Ic l
+move to the previous and next file, the same directions as in
+.Xr vi 1 ,
+and stop at the ends of the list.
+While the window is up,
+.Nm
+decodes the next two files one at a time and returns to the X event
+loop between them, keeping at most three decoded images behind the
+current one and three ahead.
+An
+.Ic h
+or
+.Ic l
+that lands on a file not decoded yet waits for that file, then shows it.
 A multi-frame file shows the first frame.
 Transparency is flattened onto white because the working copy is a JPEG.
 .Pp
@@ -46,14 +61,15 @@ build cannot decode them,
 .Nm
 does not open a window.
 .Pp
-If the contents are not an image,
+If the first file is not an image, or is an image this program cannot
+decode,
 .Nm
-says so and exits.
-If they are an image this program does not know, or a known image that
-will not decode, it prints a short report: the
+prints a short report and exits: the
 .Xr file 1
 description, the MIME type, the first header bytes, and the decoder
 error when there is one.
+The same report is printed for a later file, and the window stays on
+the image it was already showing.
 .Pp
 The grab is
 .Xr import 1
@@ -111,6 +127,12 @@ A crop of an image that was already saved does not by itself mark the
 image unsaved.
 The window is withdrawn before the new grab so it is not part of the
 picture.
+.It Ic h
+Previous file.
+Does nothing on the first file.
+.It Ic l
+Next file.
+Does nothing on the last file.
 .It Ic q , Q , Esc
 Quit.
 Temporary files under
@@ -146,6 +168,9 @@ Removed on quit.
 .It Pa /tmp/sscropXXXX.jpg , /tmp/ssblackXXXX.jpg
 Working images from crop and blackout.
 Removed on quit.
+.It Pa /tmp/ssviewXXXX.jpg
+JPEG working copy of a file named on the command line.
+Removed on quit.
 .It Pa /tmp/ss-PID.xwd
 Intermediate dump used only when
 .Xr import 1
@@ -161,7 +186,12 @@ cannot be turned into a JPEG.
 A missing
 .Ar file ,
 a file that is not an image, and an image that will not decode also
-exit with a diagnostic and do not open a window.
+exit with a diagnostic and do not open a window when that file is the
+first argument.
+The same diagnostic is printed for a later file, the window stays on
+the image it was already showing, and
+.Nm
+does not exit.
 A failed crop, blackout, or save leaves the current image in place and
 does not exit.
 .Sh SEE ALSO

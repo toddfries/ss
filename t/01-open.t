@@ -25,7 +25,8 @@ unlike($err, qr/ at bin\/ss line /, 'no perl location on the paste');
 is($? >> 8, 1, 'text exits 1');
 
 my $usage = `$^X bin/ss \Q$txt\E \Q$txt\E 2>&1`;
-like($usage, qr/^usage: ss \[file\]\n\z/, 'two files is usage');
+like($usage, qr/^ss: not an image: \Q$txt\E\n/, 'first of two bad files');
+is($? >> 8, 1, 'multi bad exits 1');
 
 my $missing = `$^X bin/ss \Q$dir/no-such\E 2>&1`;
 like($missing, qr/^ss: \Q$dir\/no-such\E: not a file\n\z/, 'missing file');

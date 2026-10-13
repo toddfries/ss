@@ -7,3 +7,4 @@ bin/ss
 man/ss.1
 t/00-syntax.t
 t/01-open.t
+t/02-nav.t

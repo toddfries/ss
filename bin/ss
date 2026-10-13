@@ -185,10 +185,11 @@ sub image_but_unknown {
 sub bail {
     my ($msg) = @_;
     $msg .= "\n" unless $msg =~ /\n\z/;
-    # In-process tests catch die. A real run must not inherit file(1)'s $?.
-    die $msg if $ENV{SS_LIBRARY};
-    print STDERR $msg;
-    exit 1;
+    # Always die. Callers that own the process print $@ and exit 1.
+    # Navigation catches this so a bad file later in the list does not
+    # quit the window. A trailing newline keeps the perl location off
+    # the paste.
+    die $msg;
 }
 
 sub report_unsupported {
@@ -285,6 +286,169 @@ sub load_image {
     report_unsupported($path, $head, $brief, $mime, $err) if $err;
 }
 
+# File-list state. h/l are not circular. The cache holds at most the
+# current image, 3 behind it, and 3 ahead of it. Prefetch fills the
+# next 2 only, one decode per timer turn, so the X loop runs between
+# them. No fork: Graphics::Magick reads synchronously and has no
+# progress callback, so one decode cannot poll X. An h/l that lands
+# on a hole waits for that one decode.
+my @files;
+my %slot;
+my $index = 0;
+my $prefetch_after;
+my $in_prefetch = 0;
+my $srcname = '';
+my @history;
+my $current;
+my $saved = 0;
+my ($mw, $canvas, $photo);
+my ($iw, $ih);
+
+sub step_target {
+    my ($from, $dir, $count) = @_;
+    return if $count <= 0;
+    my $n = $from + $dir;
+    return if $n < 0 || $n >= $count;
+    return $n;
+}
+
+sub keep_range {
+    my ($i, $count) = @_;
+    return (0, -1) if $count <= 0;
+    my $lo = $i - 3;
+    $lo = 0 if $lo < 0;
+    my $hi = $i + 3;
+    $hi = $count - 1 if $hi > $count - 1;
+    return ($lo, $hi);
+}
+
+sub ahead_targets {
+    my ($i, $count) = @_;
+    my @t;
+    for my $d (1, 2) {
+        my $n = $i + $d;
+        push @t, $n if $n >= 0 && $n < $count;
+    }
+    return @t;
+}
+
+sub drop_slot {
+    my ($i) = @_;
+    my $s = delete $slot{$i} or return;
+    $s->{photo}->delete if $s->{photo};
+    unlink @{ $s->{history} || [] };
+}
+
+sub trim_cache {
+    return unless @files;
+    my ($lo, $hi) = keep_range($index, scalar @files);
+    for my $i (keys %slot) {
+        next if $i >= $lo && $i <= $hi;
+        drop_slot($i);
+    }
+}
+
+sub ensure_slot {
+    my ($i) = @_;
+    return 1 if $slot{$i} && $slot{$i}{jpeg} && -s $slot{$i}{jpeg};
+    die $slot{$i}{error} if $slot{$i} && $slot{$i}{error};
+    my ($fh, $dest) = tempfile('ssviewXXXX', SUFFIX => '.jpg', DIR => '/tmp', UNLINK => 0);
+    close $fh;
+    my $ok = eval { load_image($files[$i], $dest); 1 };
+    if (!$ok) {
+        my $err = $@;
+        unlink $dest;
+        die $err;
+    }
+    my $name = $files[$i];
+    $name =~ s{.*/}{};
+    $slot{$i} = {
+        jpeg    => $dest,
+        history => [$dest],
+        saved   => 0,
+        name    => $name,
+    };
+    return 1;
+}
+
+sub next_ahead {
+    for my $n (ahead_targets($index, scalar @files)) {
+        next if $slot{$n} && ($slot{$n}{jpeg} || $slot{$n}{error});
+        return $n;
+    }
+    return;
+}
+
+sub bind_photo {
+    my ($i) = @_;
+    return unless $mw && $slot{$i} && $slot{$i}{jpeg} && !$slot{$i}{photo};
+    $slot{$i}{photo} = $mw->Photo(-file => $slot{$i}{jpeg});
+}
+
+sub stash_current {
+    return unless @files && $slot{$index} && $slot{$index}{jpeg};
+    $slot{$index}{jpeg} = $current;
+    $slot{$index}{history} = [@history];
+    $slot{$index}{saved} = $saved;
+    $slot{$index}{name} = $srcname if defined $srcname && $srcname ne '';
+}
+
+sub cancel_prefetch {
+    return unless $mw && $prefetch_after;
+    $mw->afterCancel($prefetch_after);
+    $prefetch_after = undef;
+}
+
+sub prefetch_one {
+    return if $in_prefetch;
+    $prefetch_after = undef;
+    my $i = next_ahead();
+    return unless defined $i;
+    $in_prefetch = 1;
+    my $ok = eval {
+        ensure_slot($i);
+        bind_photo($i);
+        1;
+    };
+    if (!$ok) {
+        # A jpeg that decoded stays usable. bind_photo can try again
+        # on the next visit. A failed decode is remembered so prefetch
+        # does not retry it on every timer.
+        if ($slot{$i} && $slot{$i}{jpeg}) {
+            $slot{$i}{error} = $@;
+        } else {
+            $slot{$i} = { error => $@ };
+        }
+    }
+    trim_cache();
+    $in_prefetch = 0;
+    arm_prefetch();
+}
+
+sub arm_prefetch {
+    return unless $mw && @files > 1;
+    cancel_prefetch();
+    return unless defined next_ahead();
+    # A 1ms timer returns to the X loop between decodes. Chained
+    # afterIdle callbacks can run back to back and never read the
+    # keyboard. The decode itself is synchronous and does not fork.
+    $prefetch_after = $mw->after(1, \&prefetch_one);
+}
+
+sub nav_reset {
+    cancel_prefetch() if $mw;
+    drop_slot($_) for keys %slot;
+    @files = @_;
+    $index = 0;
+}
+
+sub nav_set_index { $index = $_[0] }
+sub nav_index { $index }
+
+sub nav_cached {
+    sort { $a <=> $b } grep { $slot{$_} && $slot{$_}{jpeg} } keys %slot;
+}
+
 # Tests set SS_LIBRARY and do() this file so they can call load_image
 # without opening a window. A label jump works both as a program and
 # inside do(); return-at-file-scope does not.
@@ -293,32 +457,91 @@ if ($ENV{SS_LIBRARY}) {
     goto SS_LIBRARY_DONE;
 }
 
-my $srcname = '';
-if (@ARGV > 1) {
-    bail("usage: ss [file]\n");
-} elsif (@ARGV == 1) {
-    load_image($ARGV[0], $cap);
-    $srcname = $ARGV[0];
-    $srcname =~ s{.*/}{};
+if (@ARGV) {
+    @files = @ARGV;
+    eval { ensure_slot(0) };
+    if ($@) {
+        print STDERR $@;
+        exit 1;
+    }
+    $current = $slot{0}{jpeg};
+    @history = @{ $slot{0}{history} };
+    $saved   = $slot{0}{saved};
+    $srcname = $slot{0}{name};
+    unlink $cap;
 } else {
     capture_interactive($cap);
+    @history = ($cap);
+    $current = $cap;
+    $saved   = 0;
+    $srcname = '';
 }
 
-my @history = ($cap);
-my $current = $cap;
-my $saved   = 0;   # 1 once the current image reached $dir
-
-my $mw = MainWindow->new(-title => 'ss');
+$mw = MainWindow->new(-title => 'ss');
 $mw->withdraw;
-my $photo = $mw->Photo(-file => $current);
-my ($iw, $ih) = ($photo->width, $photo->height);
+$photo = $mw->Photo(-file => $current);
+($iw, $ih) = ($photo->width, $photo->height);
+$slot{0}{photo} = $photo if @files && $slot{0};
+
+my @rect;
+my $mode = '';
+my $handle = '';
+my ($ax, $ay, $ox1, $oy1, $ox2, $oy2);
+my $HANDLE = 8;
 
 sub set_title {
     my $name = $srcname eq '' ? '' : "  $srcname";
-    $mw->title("ss  ${iw}x${ih}$name   c=crop  b=black  s=save  n=new  q/Esc=quit");
+    my $pos = @files > 1 ? sprintf('  %d/%d', $index + 1, scalar @files) : '';
+    my $nav = @files > 1 ? '  h=prev  l=next' : '';
+    $mw->title("ss  ${iw}x${ih}$pos$name   c=crop  b=black  s=save  n=new$nav  q/Esc=quit");
 }
 
-my $canvas = $mw->Canvas(
+sub show_slot {
+    my ($i) = @_;
+    $index = $i;
+    my $s = $slot{$i};
+    $current = $s->{jpeg};
+    @history = @{ $s->{history} };
+    $saved   = $s->{saved};
+    $srcname = $s->{name};
+    bind_photo($i);
+    $photo = $s->{photo};
+    $canvas->itemconfigure('shot', -image => $photo);
+    ($iw, $ih) = ($photo->width, $photo->height);
+    $canvas->coords('shot', 0, 0);
+    @rect = ();
+    draw_rect();
+    fit_window();
+    set_title();
+}
+
+sub do_step {
+    my ($dir) = @_;
+    return unless @files;
+    my $n = step_target($index, $dir, scalar @files);
+    return unless defined $n;
+    cancel_prefetch();
+    if ($slot{$n} && $slot{$n}{error} && !$slot{$n}{jpeg}) {
+        print STDERR $slot{$n}{error};
+        arm_prefetch();
+        return;
+    }
+    unless ($slot{$n} && $slot{$n}{jpeg} && -s $slot{$n}{jpeg}) {
+        my $ok = eval { ensure_slot($n); 1 };
+        unless ($ok) {
+            $slot{$n} = { error => $@ };
+            print STDERR $@;
+            arm_prefetch();
+            return;
+        }
+    }
+    stash_current();
+    show_slot($n);
+    trim_cache();
+    arm_prefetch();
+}
+
+$canvas = $mw->Canvas(
     -background       => 'black',
     -scrollregion     => [0, 0, $iw, $ih],
     -xscrollincrement => 1,
@@ -326,12 +549,6 @@ my $canvas = $mw->Canvas(
 )->pack(-fill => 'both', -expand => 1);
 
 $canvas->createImage(0, 0, -anchor => 'nw', -image => $photo, -tags => 'shot');
-
-my @rect;
-my $mode = '';
-my $handle = '';
-my ($ax, $ay, $ox1, $oy1, $ox2, $oy2);
-my $HANDLE = 8;
 
 sub fit_window {
     my $maxw = $mw->screenwidth  - 48;
@@ -555,7 +772,12 @@ sub do_new {
     @history = ($cap);
     $current = $cap;
     $saved = 0;
-    $srcname = '';
+    $srcname = '' unless @files;
+    if (@files && $slot{$index}) {
+        $slot{$index}{jpeg} = $current;
+        $slot{$index}{history} = [@history];
+        $slot{$index}{saved} = $saved;
+    }
     reload_image($current);
     $mw->deiconify;
     $mw->raise;
@@ -563,7 +785,13 @@ sub do_new {
 }
 
 sub do_quit {
-    unlink @history;
+    stash_current();
+    my %paths;
+    $paths{$_} = 1 for @history;
+    for my $s (values %slot) {
+        $paths{$_} = 1 for @{ $s->{history} || [] };
+    }
+    unlink keys %paths;
     exit 0;
 }
 
@@ -576,6 +804,10 @@ $mw->bind('<Key-b>' => \&do_black);
 $mw->bind('<Key-B>' => \&do_black);
 $mw->bind('<Key-n>' => \&do_new);
 $mw->bind('<Key-N>' => \&do_new);
+$mw->bind('<Key-h>' => sub { do_step(-1) });
+$mw->bind('<Key-H>' => sub { do_step(-1) });
+$mw->bind('<Key-l>' => sub { do_step(1) });
+$mw->bind('<Key-L>' => sub { do_step(1) });
 $mw->bind('<Key-q>' => \&do_quit);
 $mw->bind('<Key-Q>' => \&do_quit);
 $mw->bind('<Escape>' => \&do_quit);
@@ -586,6 +818,7 @@ set_title();
 $canvas->focusForce;
 $mw->deiconify;
 $mw->raise;
+arm_prefetch();
 MainLoop;
 
 SS_LIBRARY_DONE:
