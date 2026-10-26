@@ -444,6 +444,7 @@ sub nav_reset {
 
 sub nav_set_index { $index = $_[0] }
 sub nav_index { $index }
+sub set_image_size { ($iw, $ih) = @_ }
 
 sub nav_cached {
     sort { $a <=> $b } grep { $slot{$_} && $slot{$_}{jpeg} } keys %slot;
@@ -615,6 +616,35 @@ sub clamp_rect {
     return ($x1, $y1, $x2, $y2);
 }
 
+sub clip_pointer {
+    my ($x, $y) = @_;
+    $x = 0 if $x < 0; $y = 0 if $y < 0;
+    $x = $iw-1 if $x > $iw-1;
+    $y = $ih-1 if $y > $ih-1;
+    return ($x, $y);
+}
+
+# The press point stays the anchor. clamp_rect sorts the result, so
+# writing the pointer into the last two slots would move the anchor
+# and collapse any drag that is not down and to the right.
+sub draw_span {
+    my ($ax, $ay, $x, $y) = @_;
+    ($x, $y) = clip_pointer($x, $y);
+    return clamp_rect($ax, $ay, $x, $y);
+}
+
+# $x1,$y1,$x2,$y2 are the corners from the press, not the sorted box
+# from the previous motion. A handle can cross the opposite edge.
+sub resize_span {
+    my ($handle, $x1, $y1, $x2, $y2, $x, $y) = @_;
+    ($x, $y) = clip_pointer($x, $y);
+    $x1 = $x if $handle =~ /w/;
+    $x2 = $x if $handle =~ /e/;
+    $y1 = $y if $handle =~ /n/;
+    $y2 = $y if $handle =~ /s/;
+    return clamp_rect($x1, $y1, $x2, $y2);
+}
+
 sub event_xy {
     return ($canvas->canvasx($Tk::event->x), $canvas->canvasy($Tk::event->y));
 }
@@ -623,12 +653,14 @@ $canvas->Tk::bind('<ButtonPress-1>' => sub {
     my ($x, $y) = event_xy();
     my $hit = hit_handle($x, $y);
     ($ax, $ay) = ($x, $y);
-    if ($hit eq 'move') {
-        $mode = 'move';
+    if ($hit) {
         ($ox1, $oy1, $ox2, $oy2) = @rect;
-    } elsif ($hit) {
-        $mode = 'resize';
-        $handle = $hit;
+        if ($hit eq 'move') {
+            $mode = 'move';
+        } else {
+            $mode = 'resize';
+            $handle = $hit;
+        }
     } else {
         $mode = 'draw';
         @rect = ($x, $y, $x, $y);
@@ -640,12 +672,9 @@ $canvas->Tk::bind('<ButtonPress-1>' => sub {
 $canvas->Tk::bind('<B1-Motion>' => sub {
     return unless $mode;
     my ($x, $y) = event_xy();
-    $x = 0 if $x < 0; $y = 0 if $y < 0;
-    $x = $iw-1 if $x > $iw-1;
-    $y = $ih-1 if $y > $ih-1;
+    ($x, $y) = clip_pointer($x, $y);
     if ($mode eq 'draw') {
-        $rect[2] = $x; $rect[3] = $y;
-        @rect = clamp_rect(@rect);
+        @rect = draw_span($ax, $ay, $x, $y);
     } elsif ($mode eq 'move') {
         my $dx = $x - $ax;
         my $dy = $y - $ay;
@@ -659,12 +688,7 @@ $canvas->Tk::bind('<B1-Motion>' => sub {
         $ny = $ih-1-$rh if $ny+$rh > $ih-1;
         @rect = ($nx, $ny, $nx+$rw, $ny+$rh);
     } elsif ($mode eq 'resize') {
-        my ($x1, $y1, $x2, $y2) = @rect;
-        $x1 = $x if $handle =~ /w/;
-        $x2 = $x if $handle =~ /e/;
-        $y1 = $y if $handle =~ /n/;
-        $y2 = $y if $handle =~ /s/;
-        @rect = clamp_rect($x1, $y1, $x2, $y2);
+        @rect = resize_span($handle, $ox1, $oy1, $ox2, $oy2, $x, $y);
     }
     draw_rect();
 });
