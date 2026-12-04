@@ -303,6 +303,8 @@ my $current;
 my $saved = 0;
 my ($mw, $canvas, $photo);
 my ($iw, $ih);
+my @rect;
+my $measuring = 0;
 
 sub step_target {
     my ($from, $dir, $count) = @_;
@@ -445,6 +447,27 @@ sub nav_reset {
 sub nav_set_index { $index = $_[0] }
 sub nav_index { $index }
 sub set_image_size { ($iw, $ih) = @_ }
+sub set_rect { @rect = @_ }
+sub rect_list { @rect }
+sub measuring { $measuring ? 1 : 0 }
+
+sub measure_arm {
+    $measuring = 1;
+    @rect = ();
+}
+
+# Upper left, then lower right, in image pixels. Undef unless m armed
+# a box at least one pixel wide and one pixel tall. A successful take
+# disarms and clears the box.
+sub measure_take {
+    return unless $measuring && @rect == 4;
+    my ($x1, $y1, $x2, $y2) = clamp_rect(@rect);
+    return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
+    my $line = sprintf('%d %d %d %d', floor($x1), floor($y1), floor($x2), floor($y2));
+    $measuring = 0;
+    @rect = ();
+    return $line;
+}
 
 sub nav_cached {
     sort { $a <=> $b } grep { $slot{$_} && $slot{$_}{jpeg} } keys %slot;
@@ -484,7 +507,6 @@ $photo = $mw->Photo(-file => $current);
 ($iw, $ih) = ($photo->width, $photo->height);
 $slot{0}{photo} = $photo if @files && $slot{0};
 
-my @rect;
 my $mode = '';
 my $handle = '';
 my ($ax, $ay, $ox1, $oy1, $ox2, $oy2);
@@ -494,7 +516,8 @@ sub set_title {
     my $name = $srcname eq '' ? '' : "  $srcname";
     my $pos = @files > 1 ? sprintf('  %d/%d', $index + 1, scalar @files) : '';
     my $nav = @files > 1 ? '  h=prev  l=next' : '';
-    $mw->title("ss  ${iw}x${ih}$pos$name   c=crop  b=black  s=save  n=new$nav  q/Esc=quit");
+    my $mp = $measuring ? '  measuring  p=print' : '  m=measure  p=print';
+    $mw->title("ss  ${iw}x${ih}$pos$name   c=crop  b=black  s=save  n=new$mp$nav  q/Esc=quit");
 }
 
 sub show_slot {
@@ -808,6 +831,21 @@ sub do_new {
     $canvas->focusForce;
 }
 
+sub do_measure {
+    measure_arm();
+    draw_rect();
+    set_title();
+}
+
+sub do_print_box {
+    my $line = measure_take();
+    return unless defined $line;
+    local $| = 1;
+    print $line, "\n";
+    draw_rect();
+    set_title();
+}
+
 sub do_quit {
     stash_current();
     my %paths;
@@ -828,6 +866,10 @@ $mw->bind('<Key-b>' => \&do_black);
 $mw->bind('<Key-B>' => \&do_black);
 $mw->bind('<Key-n>' => \&do_new);
 $mw->bind('<Key-N>' => \&do_new);
+$mw->bind('<Key-m>' => \&do_measure);
+$mw->bind('<Key-M>' => \&do_measure);
+$mw->bind('<Key-p>' => \&do_print_box);
+$mw->bind('<Key-P>' => \&do_print_box);
 $mw->bind('<Key-h>' => sub { do_step(-1) });
 $mw->bind('<Key-H>' => sub { do_step(-1) });
 $mw->bind('<Key-l>' => sub { do_step(1) });

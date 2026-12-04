@@ -27,7 +27,7 @@ SUBCLASS
 my $build = $class->new(
     module_name        => 'ss',
     dist_name          => 'ss',
-    dist_version       => '0.3',
+    dist_version       => '0.4',
     dist_abstract      => 'capture, crop, and save an X11 screenshot',
     dist_author        => 'Todd T. Fries <todd@fries.net>',
     license            => 'open_source',
