@@ -304,7 +304,6 @@ my $saved = 0;
 my ($mw, $canvas, $photo);
 my ($iw, $ih);
 my @rect;
-my $measuring = 0;
 my $angle = 0;    # radians, clockwise on screen; 0 keeps the top edge up
 
 sub step_target {
@@ -452,7 +451,6 @@ sub set_rect { @rect = @_ }
 sub rect_list { @rect }
 sub set_angle { $angle = $_[0] }
 sub box_angle { $angle }
-sub measuring { $measuring ? 1 : 0 }
 sub rot_stem { 18 }
 
 sub clear_box {
@@ -460,20 +458,14 @@ sub clear_box {
     $angle = 0;
 }
 
-sub measure_arm {
-    $measuring = 1;
-    clear_box();
-}
-
-# Upper left, then lower right, in image pixels. Undef unless m armed
-# a box at least one pixel wide and one pixel tall. A successful take
-# disarms and clears the box.
+# Upper left, then lower right, in image pixels. Undef unless the box
+# is at least one pixel wide and one pixel tall. A successful take
+# clears the box.
 sub measure_take {
-    return unless $measuring && @rect == 4;
+    return unless @rect == 4;
     my ($x1, $y1, $x2, $y2) = abs($angle) < 1e-8 ? clamp_rect(@rect) : @rect;
     return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
     my $line = measure_text($x1, $y1, $x2, $y2, $angle);
-    $measuring = 0;
     clear_box();
     return $line;
 }
@@ -538,8 +530,7 @@ sub set_title {
     my $name = $srcname eq '' ? '' : "  $srcname";
     my $pos = @files > 1 ? sprintf('  %d/%d', $index + 1, scalar @files) : '';
     my $nav = @files > 1 ? '  h=prev  l=next' : '';
-    my $mp = $measuring ? '  measuring  p=print' : '  m=measure  p=print';
-    $mw->title("ss  ${iw}x${ih}$pos$name   c=crop  b=black  s=save  n=new$mp$nav  q/Esc=quit");
+    $mw->title("ss  ${iw}x${ih}$pos$name   c=crop  b=black  s=save  n=new  p=print$nav  q/Esc=quit");
 }
 
 sub show_slot {
@@ -1001,19 +992,12 @@ sub do_new {
     $canvas->focusForce;
 }
 
-sub do_measure {
-    measure_arm();
-    draw_rect();
-    set_title();
-}
-
 sub do_print_box {
     my $line = measure_take();
     return unless defined $line;
     local $| = 1;
     print $line, "\n";
     draw_rect();
-    set_title();
 }
 
 sub do_quit {
@@ -1036,8 +1020,6 @@ $mw->bind('<Key-b>' => \&do_black);
 $mw->bind('<Key-B>' => \&do_black);
 $mw->bind('<Key-n>' => \&do_new);
 $mw->bind('<Key-N>' => \&do_new);
-$mw->bind('<Key-m>' => \&do_measure);
-$mw->bind('<Key-M>' => \&do_measure);
 $mw->bind('<Key-p>' => \&do_print_box);
 $mw->bind('<Key-P>' => \&do_print_box);
 $mw->bind('<Key-h>' => sub { do_step(-1) });

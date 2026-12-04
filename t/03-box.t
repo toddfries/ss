@@ -44,23 +44,12 @@ is_deeply([resize_span('se', 20, 20, 100, 80, 10, 10)], [10, 10, 20, 20],
 is_deeply([resize_span('se', 20, 20, 100, 80, 8, 8)], [8, 8, 20, 20],
     'a later motion still uses the press corners');
 
-ok(!measuring(), 'measure starts disarmed');
-set_rect(1, 2, 30, 40);
-ok(!defined measure_take(), 'p without m prints nothing');
-is(join(' ', rect_list()), '1 2 30 40', 'an unarmed box stays');
-
-measure_arm();
-ok(measuring(), 'm arms a measurement');
-is(join(' ', rect_list()), '', 'm clears the box');
 set_rect(10.2, 20.8, 40.9, 50.1);
 is(measure_take(), '10 20 40 50', 'p prints upper left then lower right');
-ok(!measuring(), 'p disarms');
 is(join(' ', rect_list()), '', 'p clears the box');
 
-measure_arm();
 set_rect(5, 5, 5.4, 20);
 ok(!defined measure_take(), 'a box with no width is not printed');
-ok(measuring(), 'a rejected box stays armed');
 is(join(' ', rect_list()), '5 5 5.4 20', 'a rejected box stays on screen');
 
 my $q = atan2(1, 0);    # quarter turn, clockwise in this geometry
@@ -94,7 +83,6 @@ like(join(' ', @turned), qr/ 1 -90\.000000 /, 'clockwise box asks for a counterc
 is(black_draw(10, 20, 40, 50, 0), 'rectangle 10,20 39,49', 'upright blackout is a rectangle');
 like(black_draw(0, 0, 80, 40, $q), qr/^polygon /, 'turned blackout is a polygon');
 
-measure_arm();
 set_rect(0, 0, 80, 40);
 set_angle($q);
 is(measure_take(), '0 0 80 40 90.00', 'p adds clockwise degrees');

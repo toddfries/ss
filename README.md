@@ -1,12 +1,12 @@
 # ss
 ```
-Date: Fri, 04 Dec 2026 14:57:25 -0600
+Date: Fri, 04 Dec 2026 15:02:33 -0600
 Subject: ss - capture, crop, and save an X11 screenshot
 From: Todd T. Fries <todd@fries.net>
 To: anyone reading this
 ```
 
-ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. `ss file ...` shows existing images instead. The type comes from the contents, not the filename. `h` and `l` move to the previous and next image and stop at the ends. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits. m clears the box and arms a measurement; p prints its corners and clears it. A round handle on a short line above the box rotates it.
+ss grabs a rectangle of the X11 screen, shows it in a window, and writes a JPEG under ~/upload. `ss file ...` shows existing images instead. The type comes from the contents, not the filename. `h` and `l` move to the previous and next image and stop at the ends. Drag a box with the mouse, then c crops, b blacks that rectangle out, s saves, n grabs again, and q quits. p prints the box corners and clears it. A round handle on a short line above the box rotates it.
 
 If the first file is not an image, ss says so and exits. If it is an image this build cannot decode, ss prints a short report (file(1) text, MIME type, header bytes, decoder error) and exits. A later file prints the same report, and the window stays on the image it was already showing.
 

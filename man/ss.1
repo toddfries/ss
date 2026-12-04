@@ -132,12 +132,8 @@ A crop of an image that was already saved does not by itself mark the
 image unsaved.
 The window is withdrawn before the new grab so it is not part of the
 picture.
-.It Ic m
-Clear the rectangle and arm a measurement.
-Draw a box, then press
-.Ic p .
 .It Ic p
-Print the armed box on standard output as
+Print the box on standard output as
 .Ql "x1 y1 x2 y2"
 and clear it.
 .Ar x1 y1
@@ -145,9 +141,7 @@ is the upper left and
 .Ar x2 y2
 is the lower right, in image pixels with the origin at the top left.
 When the box is rotated, a fifth number is the clockwise angle in degrees.
-Does nothing unless
-.Ic m
-was pressed and the box is at least one pixel on a side.
+Does nothing when the box is missing or smaller than one pixel on a side.
 .It Ic h
 Previous file.
 Does nothing on the first file.
