@@ -305,6 +305,7 @@ my ($mw, $canvas, $photo);
 my ($iw, $ih);
 my @rect;
 my $measuring = 0;
+my $angle = 0;    # radians, clockwise on screen; 0 keeps the top edge up
 
 sub step_target {
     my ($from, $dir, $count) = @_;
@@ -449,11 +450,19 @@ sub nav_index { $index }
 sub set_image_size { ($iw, $ih) = @_ }
 sub set_rect { @rect = @_ }
 sub rect_list { @rect }
+sub set_angle { $angle = $_[0] }
+sub box_angle { $angle }
 sub measuring { $measuring ? 1 : 0 }
+sub rot_stem { 18 }
+
+sub clear_box {
+    @rect = ();
+    $angle = 0;
+}
 
 sub measure_arm {
     $measuring = 1;
-    @rect = ();
+    clear_box();
 }
 
 # Upper left, then lower right, in image pixels. Undef unless m armed
@@ -461,11 +470,24 @@ sub measure_arm {
 # disarms and clears the box.
 sub measure_take {
     return unless $measuring && @rect == 4;
-    my ($x1, $y1, $x2, $y2) = clamp_rect(@rect);
+    my ($x1, $y1, $x2, $y2) = abs($angle) < 1e-8 ? clamp_rect(@rect) : @rect;
+    return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
+    my $line = measure_text($x1, $y1, $x2, $y2, $angle);
+    $measuring = 0;
+    clear_box();
+    return $line;
+}
+
+# Four numbers are the box before rotation. A fifth is degrees
+# clockwise when the rotation handle has been moved.
+sub measure_text {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
     return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
     my $line = sprintf('%d %d %d %d', floor($x1), floor($y1), floor($x2), floor($y2));
-    $measuring = 0;
-    @rect = ();
+    if (abs($ang) >= 1e-8) {
+        my $deg = $ang * 180 / (4 * atan2(1, 1));
+        $line .= sprintf(' %.2f', $deg);
+    }
     return $line;
 }
 
@@ -533,7 +555,7 @@ sub show_slot {
     $canvas->itemconfigure('shot', -image => $photo);
     ($iw, $ih) = ($photo->width, $photo->height);
     $canvas->coords('shot', 0, 0);
-    @rect = ();
+    clear_box();
     draw_rect();
     fit_window();
     set_title();
@@ -595,18 +617,35 @@ sub draw_rect {
     $canvas->delete('handle');
     return unless @rect == 4;
     my ($x1, $y1, $x2, $y2) = @rect;
-    $canvas->createRectangle(
-        $x1, $y1, $x2, $y2,
-        -outline => 'red', -width => 2, -tags => 'croprect',
+    my @c = box_corners($x1, $y1, $x2, $y2, $angle);
+    $canvas->createPolygon(
+        (map { @$_ } @c),
+        -outline => 'red', -fill => '', -width => 2, -tags => 'croprect',
     );
-    for my $p ([$x1, $y1], [$x2, $y1], [$x1, $y2], [$x2, $y2],
-               [($x1+$x2)/2, $y1], [($x1+$x2)/2, $y2],
-               [$x1, ($y1+$y2)/2], [$x2, ($y1+$y2)/2]) {
+    my ($cx, $cy, $w, $h) = box_geom($x1, $y1, $x2, $y2);
+    my @handles = (
+        [rot_pt(-$w / 2, -$h / 2, $cx, $cy, $angle)],
+        [rot_pt($w / 2, -$h / 2, $cx, $cy, $angle)],
+        [rot_pt(-$w / 2, $h / 2, $cx, $cy, $angle)],
+        [rot_pt($w / 2, $h / 2, $cx, $cy, $angle)],
+        [north_pt($x1, $y1, $x2, $y2, $angle)],
+        [rot_pt(0, $h / 2, $cx, $cy, $angle)],
+        [rot_pt(-$w / 2, 0, $cx, $cy, $angle)],
+        [rot_pt($w / 2, 0, $cx, $cy, $angle)],
+    );
+    for my $p (@handles) {
         $canvas->createRectangle(
-            $p->[0]-3, $p->[1]-3, $p->[0]+3, $p->[1]+3,
+            $p->[0] - 3, $p->[1] - 3, $p->[0] + 3, $p->[1] + 3,
             -outline => 'red', -fill => 'yellow', -tags => 'handle',
         );
     }
+    my ($nx, $ny) = north_pt($x1, $y1, $x2, $y2, $angle);
+    my ($rx, $ry) = rot_handle_pt($x1, $y1, $x2, $y2, $angle);
+    $canvas->createLine($nx, $ny, $rx, $ry, -fill => 'red', -tags => 'handle');
+    $canvas->createOval(
+        $rx - 4, $ry - 4, $rx + 4, $ry + 4,
+        -outline => 'red', -fill => 'yellow', -tags => 'handle',
+    );
     $canvas->raise('croprect');
     $canvas->raise('handle');
 }
@@ -614,19 +653,7 @@ sub draw_rect {
 sub hit_handle {
     my ($x, $y) = @_;
     return '' unless @rect == 4;
-    my ($x1, $y1, $x2, $y2) = @rect;
-    my %h = (
-        nw => [$x1, $y1], ne => [$x2, $y1],
-        sw => [$x1, $y2], se => [$x2, $y2],
-        n  => [($x1+$x2)/2, $y1], s => [($x1+$x2)/2, $y2],
-        w  => [$x1, ($y1+$y2)/2], e => [$x2, ($y1+$y2)/2],
-    );
-    for my $name (qw(nw ne sw se n s w e)) {
-        my ($hx, $hy) = @{$h{$name}};
-        return $name if abs($x-$hx) <= $HANDLE && abs($y-$hy) <= $HANDLE;
-    }
-    return 'move' if $x >= $x1 && $x <= $x2 && $y >= $y1 && $y <= $y2;
-    return '';
+    return box_hit($x, $y, @rect, $angle, $HANDLE);
 }
 
 sub clamp_rect {
@@ -668,6 +695,141 @@ sub resize_span {
     return clamp_rect($x1, $y1, $x2, $y2);
 }
 
+# Screen rotation is clockwise. Local +x is the box's right edge and
+# local +y is its bottom edge. Angle 0 leaves those on screen right
+# and screen down.
+sub rot_pt {
+    my ($lx, $ly, $cx, $cy, $ang) = @_;
+    my $c = cos($ang);
+    my $s = sin($ang);
+    return ($cx + $lx * $c - $ly * $s, $cy + $lx * $s + $ly * $c);
+}
+
+sub unrot_pt {
+    my ($sx, $sy, $cx, $cy, $ang) = @_;
+    my ($dx, $dy) = ($sx - $cx, $sy - $cy);
+    my $c = cos($ang);
+    my $s = sin($ang);
+    return ($dx * $c + $dy * $s, -$dx * $s + $dy * $c);
+}
+
+sub box_geom {
+    my ($x1, $y1, $x2, $y2) = @_;
+    return (($x1 + $x2) / 2, ($y1 + $y2) / 2, $x2 - $x1, $y2 - $y1);
+}
+
+sub box_corners {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
+    my ($cx, $cy, $w, $h) = box_geom($x1, $y1, $x2, $y2);
+    my @local = (
+        [-$w / 2, -$h / 2],
+        [$w / 2, -$h / 2],
+        [$w / 2, $h / 2],
+        [-$w / 2, $h / 2],
+    );
+    return map { [rot_pt($_->[0], $_->[1], $cx, $cy, $ang)] } @local;
+}
+
+# The rotation dot sits one stem past the middle of the top edge.
+sub rot_handle_pt {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
+    my ($cx, $cy, $w, $h) = box_geom($x1, $y1, $x2, $y2);
+    return rot_pt(0, -$h / 2 - rot_stem(), $cx, $cy, $ang);
+}
+
+sub north_pt {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
+    my ($cx, $cy, $w, $h) = box_geom($x1, $y1, $x2, $y2);
+    return rot_pt(0, -$h / 2, $cx, $cy, $ang);
+}
+
+# Pointer straight above the center leaves the angle at 0. A pointer
+# to the right of the center is a quarter turn clockwise.
+sub rotation_of {
+    my ($x1, $y1, $x2, $y2, $px, $py) = @_;
+    my ($cx, $cy) = box_geom($x1, $y1, $x2, $y2);
+    my ($dx, $dy) = ($px - $cx, $py - $cy);
+    return 0 if $dx == 0 && $dy == 0;
+    return atan2($dx, -$dy);
+}
+
+sub box_hit {
+    my ($x, $y, $x1, $y1, $x2, $y2, $ang, $reach) = @_;
+    $reach = 8 unless defined $reach;
+    my ($hx, $hy) = rot_handle_pt($x1, $y1, $x2, $y2, $ang);
+    return 'rot' if abs($x - $hx) <= $reach && abs($y - $hy) <= $reach;
+    my ($cx, $cy, $w, $h) = box_geom($x1, $y1, $x2, $y2);
+    my ($lx, $ly) = unrot_pt($x, $y, $cx, $cy, $ang);
+    my %h = (
+        nw => [-$w / 2, -$h / 2], ne => [$w / 2, -$h / 2],
+        sw => [-$w / 2, $h / 2],  se => [$w / 2, $h / 2],
+        n  => [0, -$h / 2],       s  => [0, $h / 2],
+        w  => [-$w / 2, 0],       e  => [$w / 2, 0],
+    );
+    for my $name (qw(nw ne sw se n s w e)) {
+        my ($px, $py) = @{$h{$name}};
+        return $name if abs($lx - $px) <= $reach && abs($ly - $py) <= $reach;
+    }
+    return 'move' if abs($lx) <= $w / 2 && abs($ly) <= $h / 2;
+    return '';
+}
+
+# Resize in the box's own axes. Angle 0 keeps the screen-axis resize,
+# including the image-edge clamp.
+sub resize_turned {
+    my ($handle, $x1, $y1, $x2, $y2, $ang, $x, $y) = @_;
+    if (abs($ang) < 1e-8) {
+        return resize_span($handle, $x1, $y1, $x2, $y2, $x, $y);
+    }
+    my ($cx, $cy) = box_geom($x1, $y1, $x2, $y2);
+    my ($lx, $ly) = unrot_pt($x, $y, $cx, $cy, $ang);
+    my ($ux, $uy) = ($cx + $lx, $cy + $ly);
+    $x1 = $ux if $handle =~ /w/;
+    $x2 = $ux if $handle =~ /e/;
+    $y1 = $uy if $handle =~ /n/;
+    $y2 = $uy if $handle =~ /s/;
+    ($x1, $x2) = ($x2, $x1) if $x1 > $x2;
+    ($y1, $y2) = ($y2, $y1) if $y1 > $y2;
+    return ($x1, $y1, $x2, $y2);
+}
+
+sub crop_command {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
+    ($x1, $x2) = ($x2, $x1) if $x1 > $x2;
+    ($y1, $y2) = ($y2, $y1) if $y1 > $y2;
+    my $w = floor($x2 - $x1);
+    my $h = floor($y2 - $y1);
+    return if $w < 2 || $h < 2;
+    if (abs($ang) < 1e-8) {
+        my $geom = sprintf('%dx%d+%d+%d', $w, $h, floor($x1), floor($y1));
+        return ('-crop', $geom, '+repage');
+    }
+    my ($cx, $cy) = box_geom($x1, $y1, $x2, $y2);
+    # The handle angle is clockwise. ImageMagick SRT is clockwise too,
+    # so the inverse turn is negative.
+    my $deg = -$ang * 180 / (4 * atan2(1, 1));
+    my $srt = sprintf('%.4f,%.4f 1 %.6f %.4f,%.4f', $cx, $cy, $deg, $cx, $cy);
+    my $geom = sprintf('%dx%d+%d+%d', $w, $h, floor($cx - $w / 2), floor($cy - $h / 2));
+    return (
+        '-virtual-pixel', 'background', '-background', 'white',
+        '-distort', 'SRT', $srt,
+        '-crop', $geom, '+repage',
+    );
+}
+
+sub black_draw {
+    my ($x1, $y1, $x2, $y2, $ang) = @_;
+    ($x1, $x2) = ($x2, $x1) if $x1 > $x2;
+    ($y1, $y2) = ($y2, $y1) if $y1 > $y2;
+    return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
+    if (abs($ang) < 1e-8) {
+        return sprintf('rectangle %d,%d %d,%d',
+            floor($x1), floor($y1), floor($x2) - 1, floor($y2) - 1);
+    }
+    my @c = box_corners($x1, $y1, $x2, $y2, $ang);
+    return 'polygon ' . join(' ', map { sprintf('%.2f,%.2f', $_->[0], $_->[1]) } @c);
+}
+
 sub event_xy {
     return ($canvas->canvasx($Tk::event->x), $canvas->canvasy($Tk::event->y));
 }
@@ -678,7 +840,9 @@ $canvas->Tk::bind('<ButtonPress-1>' => sub {
     ($ax, $ay) = ($x, $y);
     if ($hit) {
         ($ox1, $oy1, $ox2, $oy2) = @rect;
-        if ($hit eq 'move') {
+        if ($hit eq 'rot') {
+            $mode = 'rot';
+        } elsif ($hit eq 'move') {
             $mode = 'move';
         } else {
             $mode = 'resize';
@@ -686,6 +850,7 @@ $canvas->Tk::bind('<ButtonPress-1>' => sub {
         }
     } else {
         $mode = 'draw';
+        $angle = 0;
         @rect = ($x, $y, $x, $y);
         draw_rect();
     }
@@ -695,8 +860,14 @@ $canvas->Tk::bind('<ButtonPress-1>' => sub {
 $canvas->Tk::bind('<B1-Motion>' => sub {
     return unless $mode;
     my ($x, $y) = event_xy();
+    if ($mode eq 'rot') {
+        $angle = rotation_of($ox1, $oy1, $ox2, $oy2, $x, $y);
+        draw_rect();
+        return;
+    }
     ($x, $y) = clip_pointer($x, $y);
     if ($mode eq 'draw') {
+        $angle = 0;
         @rect = draw_span($ax, $ay, $x, $y);
     } elsif ($mode eq 'move') {
         my $dx = $x - $ax;
@@ -711,7 +882,7 @@ $canvas->Tk::bind('<B1-Motion>' => sub {
         $ny = $ih-1-$rh if $ny+$rh > $ih-1;
         @rect = ($nx, $ny, $nx+$rw, $ny+$rh);
     } elsif ($mode eq 'resize') {
-        @rect = resize_span($handle, $ox1, $oy1, $ox2, $oy2, $x, $y);
+        @rect = resize_turned($handle, $ox1, $oy1, $ox2, $oy2, $angle, $x, $y);
     }
     draw_rect();
 });
@@ -726,7 +897,7 @@ sub reload_image {
     $photo->read($path, '-shrink');
     ($iw, $ih) = ($photo->width, $photo->height);
     $canvas->coords('shot', 0, 0);
-    @rect = ();
+    clear_box();
     draw_rect();
     fit_window();
     set_title();
@@ -734,14 +905,12 @@ sub reload_image {
 
 sub do_crop {
     return unless @rect == 4;
-    my ($x1, $y1, $x2, $y2) = clamp_rect(@rect);
-    my $w = floor($x2 - $x1);
-    my $h = floor($y2 - $y1);
-    return if $w < 2 || $h < 2;
+    my ($x1, $y1, $x2, $y2) = abs($angle) < 1e-8 ? clamp_rect(@rect) : @rect;
+    my @op = crop_command($x1, $y1, $x2, $y2, $angle);
+    return unless @op;
     my ($fh, $out) = tempfile('sscropXXXX', SUFFIX => '.jpg', DIR => '/tmp', UNLINK => 0);
     close $fh;
-    my $geom = sprintf('%dx%d+%d+%d', $w, $h, floor($x1), floor($y1));
-    system('convert', $current, '-crop', $geom, '+repage', '-quality', '100', $out) == 0
+    system('convert', $current, @op, '-quality', '100', $out) == 0
         or do { unlink $out; return };
     push @history, $out;
     $current = $out;
@@ -782,20 +951,21 @@ sub do_save {
 
 sub do_black {
     return unless @rect == 4;
-    my ($x1, $y1, $x2, $y2) = clamp_rect(@rect);
-    return if floor($x2 - $x1) < 1 || floor($y2 - $y1) < 1;
+    my ($x1, $y1, $x2, $y2) = abs($angle) < 1e-8 ? clamp_rect(@rect) : @rect;
+    my $draw = black_draw($x1, $y1, $x2, $y2, $angle);
+    return unless defined $draw;
     my ($fh, $out) = tempfile('ssblackXXXX', SUFFIX => '.jpg', DIR => '/tmp', UNLINK => 0);
     close $fh;
-    my $draw = sprintf('rectangle %d,%d %d,%d',
-        floor($x1), floor($y1), floor($x2) - 1, floor($y2) - 1);
     system('convert', $current, '-fill', 'black', '-draw', $draw, '-quality', '100', $out) == 0
         or do { unlink $out; return };
     push @history, $out;
     $current = $out;
     my $keep = [@rect];   # keep the box so 'b' can stamp another region
+    my $keep_ang = $angle;
     $saved = 0;
     reload_image($current);
     @rect = @$keep;
+    $angle = $keep_ang;
     draw_rect();
 }
 

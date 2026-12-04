@@ -97,18 +97,22 @@ The drag may start at any corner.
 Drag inside the rectangle to move it.
 Drag a handle to resize it.
 Handles sit on the four corners and on the midpoint of each side.
+A short line leaves the middle of the top edge and ends at a round handle.
+Drag that handle to rotate the box around its center.
 The outline is red and the handles are yellow.
 .Ss Keyboard
 The same letter in either case is the same command.
 .Bl -tag -width "q, Q, Esc"
 .It Ic c
 Crop to the rectangle.
+A rotated box is turned upright in the cropped image.
 The window shrinks to the cropped image and the rectangle is cleared.
 Nothing happens when the box is missing or smaller than two pixels on
 a side.
 .It Ic b
 Fill the rectangle with black and leave the box in place so another
 region can be marked.
+A rotated box is filled in that rotated shape.
 The image is then treated as unsaved.
 .It Ic s
 Write the current image to the next free
@@ -140,6 +144,7 @@ and clear it.
 is the upper left and
 .Ar x2 y2
 is the lower right, in image pixels with the origin at the top left.
+When the box is rotated, a fifth number is the clockwise angle in degrees.
 Does nothing unless
 .Ic m
 was pressed and the box is at least one pixel on a side.
